@@ -161,7 +161,51 @@ export default (Plugin) => {
   /**
    * 插件钩子 - 点击安装按钮时
    */
-  const installBackend = () => Plugins.Download('https://github.com/sub-store-org/Sub-Store/releases/latest/download/sub-store.min.js', BACKEND_FILE)
+  const installBackend = async (wasRunning = false) => {
+    const { body: release } = await Plugins.HttpGet('https://api.github.com/repos/sub-store-org/Sub-Store/releases/latest')
+    const version = release?.tag_name
+    if (typeof version !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(version)) throw new Error('无法确认后端版本')
+    const url = `https://github.com/sub-store-org/Sub-Store/releases/download/${version}/sub-store.min.js`
+    const asset = release.assets?.find((item) => item.name === 'sub-store.min.js' && item.browser_download_url === url)
+    if (!/^sha256:[a-f0-9]{64}$/i.test(asset?.digest || '')) throw new Error('官方后端文件未提供 SHA-256')
+
+    const stage = 'data/.cache/sub-store-v3-backend-' + Date.now()
+    const next = stage + '/next.js'
+    const backup = stage + '/previous.js'
+    let stopped = false
+    let replaced = false
+    let preserveBackup = false
+    try {
+      await Plugins.MakeDir(stage)
+      await Plugins.Download(url, next, {}, undefined, { Sha256: asset.digest.slice(7) })
+      const candidate = await Plugins.ReadFile(next)
+      if (!candidate.trim()) throw new Error('后端文件为空')
+      createBackendRunner(candidate)
+
+      if (wasRunning) {
+        await Plugins.WriteFile(backup, await Plugins.ReadFile(BACKEND_FILE))
+        await stopSubStoreService()
+        stopped = true
+      }
+      await Plugins.MoveFile(next, BACKEND_FILE)
+      replaced = true
+      if (wasRunning) await startSubStoreService()
+    } catch (error) {
+      if (stopped) {
+        try {
+          if (await isSubStoreRunning()) await stopSubStoreService()
+          if (replaced) await Plugins.MoveFile(backup, BACKEND_FILE)
+          await startSubStoreService()
+        } catch (rollbackError) {
+          preserveBackup = true
+          throw new Error(`后端更新失败，旧服务未能恢复（${rollbackError?.message || rollbackError}）。`)
+        }
+      }
+      throw error
+    } finally {
+      if (!preserveBackup) await Plugins.ignoredError(Plugins.RemoveFile, stage)
+    }
+  }
 
   const onInstall = async () => {
     await installBackend()
@@ -285,14 +329,7 @@ export default (Plugin) => {
     updateInProgress = true
     try {
       const wasRunning = await isSubStoreRunning()
-      if (wasRunning) await stopSubStoreService()
-      try {
-        await installBackend()
-      } catch (error) {
-        if (wasRunning) await Plugins.ignoredError(startSubStoreService)
-        throw error
-      }
-      if (wasRunning) await startSubStoreService()
+      await installBackend(wasRunning)
       if (!localUI) {
         Plugins.message.success('后端更新成功；未启用本地前端')
         return wasRunning ? 1 : 2
@@ -315,11 +352,10 @@ export default (Plugin) => {
   /**
    * 启动Sub-Store服务
    */
-  const startSubStoreService = async () => {
-    if (localUI) await loadFrontendVersion()
+  const createBackendRunner = (source) => {
     const SUBSTORE_BANNER_REGEXP = /console\.log\(`\s*(?:┅|\\u2505){10,}\s+Sub-Store\s+--\s+v\$\{[^}]+\}\s+(?:┅|\\u2505){10,}\s*`\);?/g
-    const SUBSTORE_SOURCE_CODE = (await Plugins.ReadFile(BACKEND_FILE)).replace(SUBSTORE_BANNER_REGEXP, '')
-    const runSubStore = new AsyncFunction(
+    const SUBSTORE_SOURCE_CODE = source.replace(SUBSTORE_BANNER_REGEXP, '')
+    return new AsyncFunction(
       '$request',
       '$argument',
       /* javascript */ `
@@ -337,6 +373,11 @@ export default (Plugin) => {
         /* Code snippet injected by GUI.for.Cores . end */
       `
     )
+  }
+
+  const startSubStoreService = async () => {
+    if (localUI) await loadFrontendVersion()
+    const runSubStore = createBackendRunner(await Plugins.ReadFile(BACKEND_FILE))
 
     /**
      * 提供此方法供Sub-Store进行类似localStorage.setItem/getItem/removeItem的操作
