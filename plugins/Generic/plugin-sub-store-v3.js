@@ -321,6 +321,7 @@ export default (Plugin) => {
     const SUBSTORE_SOURCE_CODE = (await Plugins.ReadFile(BACKEND_FILE)).replace(SUBSTORE_BANNER_REGEXP, '')
     const runSubStore = new AsyncFunction(
       '$request',
+      '$argument',
       /* javascript */ `
         /* Code snippet injected by GUI.for.Cores . start */
         var $Plugins = Plugins;
@@ -376,11 +377,10 @@ export default (Plugin) => {
       if (/^\/api|^\/download/.test(req.url)) {
         try {
           const reqBody = Plugins.base64Decode(req.body)
-          const response = await runSubStore({
-            ...req,
-            url: `http://127.0.0.1${req.url}`,
-            body: reqBody
-          })
+          const origin = Object.entries(req.headers ?? {}).find(([name]) => name.toLowerCase() === 'origin')?.[1]
+          // Sub-Store checks Origin even on same-origin writes. Only extend its policy for this exact local UI.
+          const corsArgument = localOrigin && origin === localOrigin ? { cors: localOrigin } : undefined
+          const response = await runSubStore({ ...req, url: `http://127.0.0.1${req.url}`, body: reqBody }, corsArgument)
           // 订阅联动处理开始
           setTimeout(async () => {
             if (!req.url.startsWith('/api/sub')) return
