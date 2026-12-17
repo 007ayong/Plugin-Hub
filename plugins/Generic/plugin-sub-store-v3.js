@@ -15,10 +15,18 @@ const BACKEND_OPTION_COPY = {
 /** @type {EsmPlugin} */
 export default (Plugin) => {
   const ui_id = Plugin.id + '_UI'
-  const localOrigin = /^127\.0\.0\.1:\d+$/.test(Plugin.Address) ? `http://${Plugin.Address}` : ''
+  const getLocalOrigin = () => {
+    const address = String(Plugin.Address ?? '').trim()
+    const match = /^(\[[0-9a-f:.]+\]|[a-z0-9_.-]*):(\d+)$/i.exec(address)
+    const port = Number(match?.[2])
+    if (!match || port < 1 || port > 65535) throw new Error('后端监听地址无效，请填写主机和端口，例如 127.0.0.1:3002')
+    const host = match[1] === '[::]' ? '[::1]' : !match[1] || match[1] === '0.0.0.0' ? '127.0.0.1' : match[1]
+    return new URL(`http://${host}:${port}`).origin
+  }
   const getFrontendTarget = () => {
-    const target = new URL(localOrigin ? localOrigin + '/subs' : 'https://sub-store.vercel.app/subs')
-    target.searchParams.set('api', `http://${Plugin.Address}`)
+    const origin = getLocalOrigin()
+    const target = new URL('/subs', origin)
+    target.searchParams.set('api', origin)
     return target
   }
 
@@ -65,7 +73,7 @@ export default (Plugin) => {
     ttf: 'font/ttf'
   }
   const serveLocalUI = async (req, res) => {
-    if (!localOrigin || (req.method !== 'GET' && req.method !== 'HEAD')) return false
+    if (req.method !== 'GET' && req.method !== 'HEAD') return false
     const path = req.url.split('?')[0]
     if (!/^\/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/|$))*$/.test(path)) return false
     const leaf = path.split('/').pop()
@@ -99,7 +107,7 @@ export default (Plugin) => {
   const openSubStoreUI = async () => {
     const target = getFrontendTarget()
     const src = target.href
-    if (target.origin === localOrigin && !(await loadFrontendVersion())) {
+    if (!(await loadFrontendVersion())) {
       await (pendingFrontend ??= updateLocalFrontend().finally(() => {
         pendingFrontend = null
       }))
@@ -233,8 +241,9 @@ export default (Plugin) => {
   }
 
   const onInstall = async () => {
+    getLocalOrigin()
     await installBackend()
-    if (localOrigin && !(await loadFrontendVersion())) {
+    if (!(await loadFrontendVersion())) {
       await (pendingFrontend ??= updateLocalFrontend().finally(() => {
         pendingFrontend = null
       }))
@@ -358,10 +367,6 @@ export default (Plugin) => {
     try {
       const wasRunning = await isSubStoreRunning()
       await installBackend(wasRunning)
-      if (!localOrigin) {
-        Plugins.message.success('后端更新成功；未启用本地前端')
-        return wasRunning ? 1 : 2
-      }
       try {
         if (pendingFrontend) await pendingFrontend
         const frontendResult = await (pendingFrontend ??= updateLocalFrontend().finally(() => {
@@ -404,7 +409,8 @@ export default (Plugin) => {
   }
 
   const startSubStoreService = async () => {
-    if (localOrigin) await loadFrontendVersion()
+    const localOrigin = getLocalOrigin()
+    await loadFrontendVersion()
     const runSubStore = createBackendRunner(await Plugins.ReadFile(BACKEND_FILE))
 
     /**
