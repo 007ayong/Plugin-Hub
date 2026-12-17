@@ -1704,7 +1704,7 @@
   {
     "id": "plugin-sub-store-v3",
     "name": "Sub-Store 纯净版",
-    "version": "v2.0.3",
+    "version": "v2.0.4",
     "group": "Tools",
     "description": "高级订阅管理工具。无Node.js、无MITM，优雅。（Advanced Subscription Manager for QX, Loon, Surge, Stash and Shadowrocket!）",
     "author": "",
@@ -1712,7 +1712,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/007ayong/Plugin-Hub/sub-store-local-frontend/plugins/Generic/plugin-sub-store-v3.js",
     "path": "data/plugins/plugin-sub-store-v3.js",
-    "hash": "22ee083d29b07429c3aa82c737073f4965f9b7147be2b44403e45fe43dcc74d0",
+    "hash": "bf668687aae2747c53efb91ec9c1a9a36fbfa38ca5a892d94bae2ffc83e4fb7e",
     "triggers": ["on::manual", "on::ready"],
     "hasUI": false,
     "menus": {
@@ -1731,8 +1731,8 @@
     "configuration": [
       {
         "id": "ID_ziwhcqmo",
-        "title": "服务监听地址",
-        "description": "",
+        "title": "后端监听地址",
+        "description": "控制后端在哪个地址和端口接收请求。默认 127.0.0.1:3002，仅本机可访问；改成局域网监听也会开放管理接口，不只是订阅下载。",
         "key": "Address",
         "component": "Input",
         "value": "127.0.0.1:3002",
@@ -1740,8 +1740,8 @@
       },
       {
         "id": "ID_sub_store_frontend_url",
-        "title": "前端地址",
-        "description": "留空使用默认前端。填写后将允许该页面的来源读取和修改订阅及设置；只填你信任的 HTTPS 或本机 HTTP 地址。",
+        "title": "前端页面地址",
+        "description": "留空用默认前端（后端仅本机监听时，使用本机前端）。填写自定义地址后，该页面可以读写订阅和设置。请只填写你信任的 HTTPS 或本机 HTTP 地址。",
         "key": "FrontendURL",
         "component": "Input",
         "value": "",

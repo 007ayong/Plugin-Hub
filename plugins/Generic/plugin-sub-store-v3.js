@@ -8,10 +8,14 @@ const BACKEND_FILE = PATH + '/sub-store.min.js'
 const BASE_FRONTEND_VERSION = '2.34.6'
 const FRONTEND_VERSION_FILE = PATH + '/frontend-active-version.txt'
 const VERSION_RE = /^\d+\.\d+\.\d+$/
+const BACKEND_OPTION_COPY = {
+  title: '后端监听地址',
+  description: '控制后端在哪个地址和端口接收请求。默认 127.0.0.1:3002，仅本机可访问；改成局域网监听也会开放管理接口，不只是订阅下载。'
+}
 const FRONTEND_OPTION = {
   id: 'ID_sub_store_frontend_url',
-  title: '前端地址',
-  description: '留空使用默认前端。填写后将允许该页面的来源读取和修改订阅及设置；只填你信任的 HTTPS 或本机 HTTP 地址。',
+  title: '前端页面地址',
+  description: '留空用默认前端（后端仅本机监听时，使用本机前端）。填写自定义地址后，该页面可以读写订阅和设置。请只填写你信任的 HTTPS 或本机 HTTP 地址。',
   key: 'FrontendURL',
   component: 'Input',
   value: '',
@@ -51,12 +55,24 @@ export default (Plugin) => {
     const store = Plugins.usePluginsStore?.()
     const entry = store?.getPluginById?.(Plugin.id)
     if (!entry || !Array.isArray(entry.configuration)) return
-    const field = entry.configuration.find(({ key }) => key === FRONTEND_OPTION.key)
-    if (field?.description === FRONTEND_OPTION.description) return
-    const configuration = field
-      ? entry.configuration.map((item) => (item === field ? { ...item, description: FRONTEND_OPTION.description } : item))
-      : [...entry.configuration, { ...FRONTEND_OPTION, options: [] }]
-    await store.updatePluginState(Plugin.id, { ...entry, configuration })
+    let changed = false
+    let hasFrontend = false
+    const configuration = entry.configuration.map((item) => {
+      let copy
+      if (item.key === 'Address') copy = BACKEND_OPTION_COPY
+      if (item.key === FRONTEND_OPTION.key) {
+        hasFrontend = true
+        copy = { title: FRONTEND_OPTION.title, description: FRONTEND_OPTION.description }
+      }
+      if (!copy || (item.title === copy.title && item.description === copy.description)) return item
+      changed = true
+      return { ...item, ...copy }
+    })
+    if (!hasFrontend) {
+      configuration.push({ ...FRONTEND_OPTION, options: [] })
+      changed = true
+    }
+    if (changed) await store.updatePluginState(Plugin.id, { ...entry, configuration })
   }
   let frontendVersion = BASE_FRONTEND_VERSION
   let updateInProgress = false
@@ -308,6 +324,7 @@ export default (Plugin) => {
    * 插件菜单项 - 启动服务
    */
   const Start = async () => {
+    await Plugins.ignoredError(ensureFrontendOption)
     if (await isSubStoreRunning()) {
       throw '当前服务已经在运行了'
     }
@@ -547,5 +564,7 @@ export default (Plugin) => {
     del_ui()
   }
 
-  return { onInstall, onUninstall, onRun, onReady, Start, Stop, Update, onDispose }
+  const onConfigure = () => Plugins.ignoredError(ensureFrontendOption)
+
+  return { onInstall, onUninstall, onRun, onReady, onConfigure, Start, Stop, Update, onDispose }
 }
