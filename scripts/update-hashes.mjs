@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pluginsDir = path.join(root, 'plugins')
 const urlPattern = /^https:\/\/raw\.githubusercontent\.com\/GUI-for-Cores\/Plugin-Hub\/(?:refs\/heads\/)?main\/(plugins\/.+)$/
+// The fork's standalone installer pins this patched plugin to a commit.
+const forkPureUrlPattern = /^https:\/\/raw\.githubusercontent\.com\/007ayong\/Plugin-Hub\/[0-9a-f]{40}\/(plugins\/Generic\/plugin-sub-store-v3\.js)$/
 const pathPattern = /^( {4})"path": (.*?),\r?\n(?: {4}"hash": ".*?",\r?\n)?/gm
 const check = process.argv.includes('--check')
 
@@ -21,7 +23,7 @@ for (const name of indexes) {
 
   const hashes = []
   for (const plugin of plugins) {
-    const match = urlPattern.exec(plugin.url || '')
+    const match = urlPattern.exec(plugin.url || '') || (plugin.id === 'plugin-sub-store-v3' && forkPureUrlPattern.exec(plugin.url || ''))
     if (!match) {
       errors.push(`${name}: ${plugin.id} has an unsupported url: ${plugin.url}`)
       hashes.push(plugin.hash)

@@ -1710,7 +1710,7 @@
     "author": "",
     "tags": ["实用工具"],
     "type": "Http",
-    "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-sub-store-v3.js",
+    "url": "https://raw.githubusercontent.com/007ayong/Plugin-Hub/1ac38dda41c5b34067b33743bfd047a2897b2dc0/plugins/Generic/plugin-sub-store-v3.js",
     "path": "data/plugins/plugin-sub-store-v3.js",
     "hash": "7f9091102866cebea92a959b4afe8830c73b20b21f19c00dfbbe8695b37b6724",
     "triggers": ["on::manual", "on::ready"],
