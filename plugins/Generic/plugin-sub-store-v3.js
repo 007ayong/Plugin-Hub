@@ -8,13 +8,40 @@ const BACKEND_FILE = PATH + '/sub-store.min.js'
 const BASE_FRONTEND_VERSION = '2.34.6'
 const FRONTEND_VERSION_FILE = PATH + '/frontend-active-version.txt'
 const VERSION_RE = /^\d+\.\d+\.\d+$/
+const FRONTEND_OPTION = {
+  id: 'ID_sub_store_frontend_url',
+  title: '前端地址',
+  description: '留空使用默认前端；可填可信的 HTTPS 页面或本机 HTTP 页面。不会更改后端监听或跨域权限。',
+  key: 'FrontendURL',
+  component: 'Input',
+  value: '',
+  options: []
+}
 
 /** @type {EsmPlugin} */
 export default (Plugin) => {
   const ui_id = Plugin.id + '_UI'
   const localOrigin = /^127\.0\.0\.1:\d+$/.test(Plugin.Address) ? `http://${Plugin.Address}` : ''
-  const localUI = localOrigin && `${localOrigin}/subs?api=${encodeURIComponent(localOrigin)}`
-  const src = localUI || `https://sub-store.vercel.app/subs?api=http://${Plugin.Address}`
+  const getFrontendTarget = () => {
+    const configured = typeof Plugin.FrontendURL === 'string' ? Plugin.FrontendURL.trim() : ''
+    const fallback = localOrigin ? localOrigin + '/subs' : 'https://sub-store.vercel.app/subs'
+    const target = new URL(configured || fallback)
+    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname)
+    if ((target.protocol !== 'https:' && !(target.protocol === 'http:' && loopback)) || target.username || target.password) {
+      throw new Error('前端地址仅支持可信的 HTTPS 页面或本机 HTTP 页面，且不能包含用户名或密码')
+    }
+    target.searchParams.set('api', `http://${Plugin.Address}`)
+    return target
+  }
+
+  // Minor plugin updates keep the installed configuration schema; add only the missing field.
+  const ensureFrontendOption = async () => {
+    const store = Plugins.usePluginsStore?.()
+    const entry = store?.getPluginById?.(Plugin.id)
+    if (!entry || !Array.isArray(entry.configuration) || entry.configuration.some(({ key }) => key === FRONTEND_OPTION.key)) return
+    const next = { ...entry, configuration: [...entry.configuration, { ...FRONTEND_OPTION, options: [] }] }
+    await store.updatePluginState(Plugin.id, next)
+  }
   let frontendVersion = BASE_FRONTEND_VERSION
   let updateInProgress = false
   let pendingFrontend = null
@@ -74,7 +101,9 @@ export default (Plugin) => {
   const subscribesStore = Plugins.useSubscribesStore()
 
   const openSubStoreUI = async () => {
-    if (localUI && !(await loadFrontendVersion())) {
+    const target = getFrontendTarget()
+    const src = target.href
+    if (target.origin === localOrigin && !(await loadFrontendVersion())) {
       await (pendingFrontend ??= updateLocalFrontend().finally(() => {
         pendingFrontend = null
       }))
@@ -209,7 +238,7 @@ export default (Plugin) => {
 
   const onInstall = async () => {
     await installBackend()
-    if (localUI && !(await loadFrontendVersion())) {
+    if (localOrigin && !(await loadFrontendVersion())) {
       await (pendingFrontend ??= updateLocalFrontend().finally(() => {
         pendingFrontend = null
       }))
@@ -233,6 +262,7 @@ export default (Plugin) => {
    * 插件钩子 - 点击运行按钮时
    */
   const onRun = async () => {
+    await Plugins.ignoredError(ensureFrontendOption)
     if (!(await isSubStoreRunning())) {
       await startSubStoreService()
     }
@@ -244,6 +274,7 @@ export default (Plugin) => {
    * 插件钩子 - APP就绪时
    */
   const onReady = async () => {
+    await Plugins.ignoredError(ensureFrontendOption)
     if (Plugin.AutoStart && !(await isSubStoreRunning())) {
       await startSubStoreService()
       return 1
@@ -330,7 +361,7 @@ export default (Plugin) => {
     try {
       const wasRunning = await isSubStoreRunning()
       await installBackend(wasRunning)
-      if (!localUI) {
+      if (!localOrigin) {
         Plugins.message.success('后端更新成功；未启用本地前端')
         return wasRunning ? 1 : 2
       }
@@ -376,7 +407,7 @@ export default (Plugin) => {
   }
 
   const startSubStoreService = async () => {
-    if (localUI) await loadFrontendVersion()
+    if (localOrigin) await loadFrontendVersion()
     const runSubStore = createBackendRunner(await Plugins.ReadFile(BACKEND_FILE))
 
     /**
