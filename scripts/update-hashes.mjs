@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pluginsDir = path.join(root, 'plugins')
 const urlPattern = /^https:\/\/raw\.githubusercontent\.com\/GUI-for-Cores\/Plugin-Hub\/(?:refs\/heads\/)?main\/(plugins\/.+)$/
-// The fork's standalone installer pins this patched plugin to a commit.
-const forkPureUrlPattern = /^https:\/\/raw\.githubusercontent\.com\/007ayong\/Plugin-Hub\/[0-9a-f]{40}\/(plugins\/Generic\/plugin-sub-store-v3\.js)$/
+// Accept the dedicated fork distribution branch or a pinned equivalent.
+const forkPureUrlPattern =
+  /^https:\/\/raw\.githubusercontent\.com\/007ayong\/Plugin-Hub\/(?:sub-store-local-frontend|[0-9a-f]{40})\/(plugins\/Generic\/plugin-sub-store-v3\.js)$/
 const pathPattern = /^( {4})"path": (.*?),\r?\n(?: {4}"hash": ".*?",\r?\n)?/gm
 const check = process.argv.includes('--check')
 
