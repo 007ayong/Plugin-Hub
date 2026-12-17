@@ -194,8 +194,43 @@ export default (Plugin) => {
   /**
    * 插件钩子 - 点击安装按钮时
    */
+  // The generic GUI HTTP bridge logs request headers. Keep the token out of it.
+  const getRelease = async (frontend = false) => {
+    const component = frontend ? '前端' : '后端'
+    const repository = frontend ? 'Sub-Store-Front-End' : 'Sub-Store'
+    const url = `https://api.github.com/repos/sub-store-org/${repository}/releases/latest`
+    const authorization = Plugins.getGitHubApiAuthorization?.()
+    let response
+    try {
+      response = authorization
+        ? await globalThis.fetch(url, {
+            headers: { Accept: 'application/vnd.github+json', Authorization: authorization },
+            credentials: 'omit',
+            redirect: 'error',
+            cache: 'no-store',
+            signal: AbortSignal.timeout(15000)
+          })
+        : await Plugins.HttpGet(url)
+    } catch {
+      throw new Error(`无法连接 GitHub 查询${component}版本${authorization ? '（已配置令牌）' : ''}`)
+    }
+    if (response.status === 401) throw new Error('GitHub 令牌无效或已过期')
+    if (
+      response.status === 429 ||
+      (response.status === 403 && (response.headers?.get?.('x-ratelimit-remaining') ?? response.headers?.['x-ratelimit-remaining']) === '0')
+    ) {
+      throw new Error('GitHub API 请求达到上限，请稍后再试')
+    }
+    if (response.status !== 200) throw new Error(`GitHub ${component}版本查询失败（HTTP ${response.status}）`)
+    try {
+      return authorization ? await response.json() : typeof response.body === 'string' ? JSON.parse(response.body) : response.body
+    } catch {
+      throw new Error(`GitHub 未返回有效的${component}版本信息`)
+    }
+  }
+
   const installBackend = async (wasRunning = false) => {
-    const { body: release } = await Plugins.HttpGet('https://api.github.com/repos/sub-store-org/Sub-Store/releases/latest')
+    const release = await getRelease()
     const version = release?.tag_name
     if (typeof version !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(version)) throw new Error('无法确认后端版本')
     const url = `https://github.com/sub-store-org/Sub-Store/releases/download/${version}/sub-store.min.js`
@@ -324,7 +359,7 @@ export default (Plugin) => {
   // Keep the previous UI intact until the official archive and entry files are validated.
   const updateLocalFrontend = async () => {
     const hasFrontend = await loadFrontendVersion()
-    const { body: release } = await Plugins.HttpGet('https://api.github.com/repos/sub-store-org/Sub-Store-Front-End/releases/latest')
+    const release = await getRelease(true)
     const version = release?.tag_name
     if (typeof version !== 'string' || !VERSION_RE.test(version)) throw new Error('无法确认前端版本')
     const compare = version
