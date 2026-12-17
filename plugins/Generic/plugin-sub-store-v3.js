@@ -5,15 +5,80 @@
 const PATH = 'data/third/sub-store-v3'
 const USER_PROFILE = PATH + '/user.json'
 const BACKEND_FILE = PATH + '/sub-store.min.js'
+const BASE_FRONTEND_VERSION = '2.34.6'
+const FRONTEND_VERSION_FILE = PATH + '/frontend-active-version.txt'
+const VERSION_RE = /^\d+\.\d+\.\d+$/
 
 /** @type {EsmPlugin} */
 export default (Plugin) => {
   const ui_id = Plugin.id + '_UI'
-  const src = `https://sub-store.vercel.app/subs?api=http://${Plugin.Address}`
+  const localOrigin = /^127\.0\.0\.1:\d+$/.test(Plugin.Address) ? `http://${Plugin.Address}` : ''
+  const localUI = localOrigin && `${localOrigin}/subs?api=${encodeURIComponent(localOrigin)}`
+  const src = localUI || `https://sub-store.vercel.app/subs?api=http://${Plugin.Address}`
+  let frontendVersion = BASE_FRONTEND_VERSION
+  let updateInProgress = false
+  let pendingFrontend = null
+  const frontendPath = (version) => PATH + '/frontend-local-' + version
+  const loadFrontendVersion = async () => {
+    const version = (await Plugins.ignoredError(Plugins.ReadFile, FRONTEND_VERSION_FILE))?.trim()
+    if (VERSION_RE.test(version || '') && (await Plugins.ignoredError(Plugins.ReadFile, frontendPath(version) + '/index.html'))) {
+      frontendVersion = version
+      return true
+    }
+    frontendVersion = BASE_FRONTEND_VERSION
+    return Boolean(await Plugins.ignoredError(Plugins.ReadFile, frontendPath(frontendVersion) + '/index.html'))
+  }
+  const frontTypes = {
+    html: 'text/html; charset=utf-8',
+    js: 'application/javascript; charset=utf-8',
+    css: 'text/css; charset=utf-8',
+    json: 'application/json; charset=utf-8',
+    webmanifest: 'application/manifest+json; charset=utf-8',
+    svg: 'image/svg+xml',
+    png: 'image/png',
+    ico: 'image/x-icon',
+    woff: 'font/woff',
+    woff2: 'font/woff2',
+    ttf: 'font/ttf'
+  }
+  const serveLocalUI = async (req, res) => {
+    if (!localOrigin || (req.method !== 'GET' && req.method !== 'HEAD')) return false
+    const path = req.url.split('?')[0]
+    if (!/^\/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/|$))*$/.test(path)) return false
+    const leaf = path.split('/').pop()
+    const file = leaf.includes('.') ? path.slice(1) : 'index.html'
+    const mime = frontTypes[file.split('.').pop()]
+    if (typeof mime !== 'string') return false
+    const headers = { 'Content-Type': mime, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
+    if (file === 'registerSW.js') {
+      res.end(200, headers, '')
+      return true
+    }
+    const full = frontendPath(frontendVersion) + '/' + file
+    let body = await Plugins.ignoredError(Plugins.ReadFile, full, { Mode: 'Binary' })
+    if (!body && /\bgzip\b/i.test(req.headers?.['Accept-Encoding'] || '')) {
+      body = await Plugins.ignoredError(Plugins.ReadFile, full + '.gz', { Mode: 'Binary' })
+      if (body) {
+        headers['Content-Encoding'] = 'gzip'
+        headers['Vary'] = 'Accept-Encoding'
+      }
+    }
+    if (!body) {
+      res.end(404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not found')
+      return true
+    }
+    res.end(200, headers, req.method === 'HEAD' ? '' : body, { mode: 'Binary' })
+    return true
+  }
   const appStore = Plugins.useAppStore()
   const subscribesStore = Plugins.useSubscribesStore()
 
-  const openSubStoreUI = () => {
+  const openSubStoreUI = async () => {
+    if (localUI && !(await loadFrontendVersion())) {
+      await (pendingFrontend ??= updateLocalFrontend().finally(() => {
+        pendingFrontend = null
+      }))
+    }
     const modal = Plugins.modal(
       {
         title: 'Sub-Store',
@@ -66,7 +131,7 @@ export default (Plugin) => {
             {
               type: 'link',
               size: 'small',
-              onClick: openSubStoreUI
+              onClick: () => openSubStoreUI().catch((error) => Plugins.message.error(error?.message || String(error)))
             },
             () => [
               h('img', {
@@ -96,8 +161,15 @@ export default (Plugin) => {
   /**
    * 插件钩子 - 点击安装按钮时
    */
+  const installBackend = () => Plugins.Download('https://github.com/sub-store-org/Sub-Store/releases/latest/download/sub-store.min.js', BACKEND_FILE)
+
   const onInstall = async () => {
-    await Plugins.Download('https://github.com/sub-store-org/Sub-Store/releases/latest/download/sub-store.min.js', BACKEND_FILE)
+    await installBackend()
+    if (localUI && !(await loadFrontendVersion())) {
+      await (pendingFrontend ??= updateLocalFrontend().finally(() => {
+        pendingFrontend = null
+      }))
+    }
     return 0
   }
 
@@ -120,7 +192,7 @@ export default (Plugin) => {
     if (!(await isSubStoreRunning())) {
       await startSubStoreService()
     }
-    openSubStoreUI()
+    await openSubStoreUI()
     return 1
   }
 
@@ -168,19 +240,83 @@ export default (Plugin) => {
   /**
    * 插件菜单项 - 更新程序
    */
+  // Keep the previous UI intact until the official archive and entry files are validated.
+  const updateLocalFrontend = async () => {
+    const hasFrontend = await loadFrontendVersion()
+    const { body: release } = await Plugins.HttpGet('https://api.github.com/repos/sub-store-org/Sub-Store-Front-End/releases/latest')
+    const version = release?.tag_name
+    if (typeof version !== 'string' || !VERSION_RE.test(version)) throw new Error('无法确认前端版本')
+    const compare = version
+      .split('.')
+      .map(Number)
+      .reduce((order, value, i) => order || value - Number(frontendVersion.split('.')[i]), 0)
+    if (hasFrontend && compare <= 0) return `前端 ${frontendVersion} 已是最新版`
+    const url = `https://github.com/sub-store-org/Sub-Store-Front-End/releases/download/${version}/dist.zip`
+    const asset = release.assets?.find((item) => item.name === 'dist.zip' && item.browser_download_url === url)
+    if (!/^sha256:[a-f0-9]{64}$/i.test(asset?.digest || '')) throw new Error('官方前端包未提供 SHA-256')
+    const stage = 'data/.cache/sub-store-v3-frontend-' + Date.now()
+    let installed = false
+    try {
+      await Plugins.MakeDir(stage)
+      await Plugins.Download(url, stage + '/dist.zip', {}, undefined, { Sha256: asset.digest.slice(7) })
+      await Plugins.UnzipZIPFile(stage + '/dist.zip', stage)
+      const index = await Plugins.ReadFile(stage + '/dist/index.html')
+      if (typeof index !== 'string' || !index.includes('/index.js')) throw new Error('前端入口格式不匹配')
+      const entry =
+        (await Plugins.ignoredError(Plugins.ReadFile, stage + '/dist/index.js', { Mode: 'Binary' })) ||
+        (await Plugins.ignoredError(Plugins.ReadFile, stage + '/dist/index.js.gz', { Mode: 'Binary' }))
+      if (!entry) throw new Error('前端主程序缺失')
+      await Plugins.MoveFile(stage + '/dist', frontendPath(version))
+      installed = true
+      await Plugins.WriteFile(stage + '/active-version.txt', version)
+      await Plugins.MoveFile(stage + '/active-version.txt', FRONTEND_VERSION_FILE)
+      frontendVersion = version
+      return `前端已更新到 ${version}`
+    } catch (error) {
+      if (installed) await Plugins.ignoredError(Plugins.RemoveFile, frontendPath(version))
+      throw error
+    } finally {
+      await Plugins.ignoredError(Plugins.RemoveFile, stage)
+    }
+  }
+
   const Update = async () => {
-    const isRunning = await isSubStoreRunning()
-    isRunning && (await stopSubStoreService())
-    await onInstall()
-    isRunning && (await startSubStoreService())
-    Plugins.message.success('更新成功')
-    return isRunning ? 1 : 2
+    if (updateInProgress) throw new Error('正在更新，请稍候')
+    updateInProgress = true
+    try {
+      const wasRunning = await isSubStoreRunning()
+      if (wasRunning) await stopSubStoreService()
+      try {
+        await installBackend()
+      } catch (error) {
+        if (wasRunning) await Plugins.ignoredError(startSubStoreService)
+        throw error
+      }
+      if (wasRunning) await startSubStoreService()
+      if (!localUI) {
+        Plugins.message.success('后端更新成功；未启用本地前端')
+        return wasRunning ? 1 : 2
+      }
+      try {
+        if (pendingFrontend) await pendingFrontend
+        const frontendResult = await (pendingFrontend ??= updateLocalFrontend().finally(() => {
+          pendingFrontend = null
+        }))
+        Plugins.message.success('后端更新成功；' + frontendResult)
+      } catch (error) {
+        Plugins.message.error('后端已更新；前端更新失败，已保留当前前端：' + (error?.message || String(error)))
+      }
+      return wasRunning ? 1 : 2
+    } finally {
+      updateInProgress = false
+    }
   }
 
   /**
    * 启动Sub-Store服务
    */
   const startSubStoreService = async () => {
+    if (localUI) await loadFrontendVersion()
     const SUBSTORE_BANNER_REGEXP = /console\.log\(`\s*(?:┅|\\u2505){10,}\s+Sub-Store\s+--\s+v\$\{[^}]+\}\s+(?:┅|\\u2505){10,}\s*`\);?/g
     const SUBSTORE_SOURCE_CODE = (await Plugins.ReadFile(BACKEND_FILE)).replace(SUBSTORE_BANNER_REGEXP, '')
     const runSubStore = new AsyncFunction(
@@ -296,6 +432,7 @@ export default (Plugin) => {
           return res.end(500, { 'Content-Type': 'text/plain; charset=utf-8' }, error.message || String(error))
         }
       }
+      if (await serveLocalUI(req, res)) return
       res.end(200, { 'Content-Type': 'text/html; charset=utf-8' }, 'The Sub-Store Backend is running... Have a nice day :)')
     })
     add_ui()

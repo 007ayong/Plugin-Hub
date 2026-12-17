@@ -1704,7 +1704,7 @@
   {
     "id": "plugin-sub-store-v3",
     "name": "Sub-Store 纯净版",
-    "version": "v1.5.2",
+    "version": "v1.5.3",
     "group": "Tools",
     "description": "高级订阅管理工具。无Node.js、无MITM，优雅。（Advanced Subscription Manager for QX, Loon, Surge, Stash and Shadowrocket!）",
     "author": "",
@@ -1712,7 +1712,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-sub-store-v3.js",
     "path": "data/plugins/plugin-sub-store-v3.js",
-    "hash": "b4a66f654a7c980235cf644fc5990c77d285b4ed17b2c950f795a1605ea9efef",
+    "hash": "7f9091102866cebea92a959b4afe8830c73b20b21f19c00dfbbe8695b37b6724",
     "triggers": ["on::manual", "on::ready"],
     "hasUI": false,
     "menus": {
