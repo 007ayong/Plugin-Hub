@@ -12,67 +12,31 @@ const BACKEND_OPTION_COPY = {
   title: '后端监听地址',
   description: '控制后端在哪个地址和端口接收请求。默认 127.0.0.1:3002，仅本机可访问；改成局域网监听也会开放管理接口，不只是订阅下载。'
 }
-const FRONTEND_OPTION = {
-  id: 'ID_sub_store_frontend_url',
-  title: '前端页面地址',
-  description: '留空用默认前端（后端仅本机监听时，使用本机前端）。填写自定义地址后，该页面可以读写订阅和设置。请只填写你信任的 HTTPS 或本机 HTTP 地址。',
-  key: 'FrontendURL',
-  component: 'Input',
-  value: '',
-  options: []
-}
-
 /** @type {EsmPlugin} */
 export default (Plugin) => {
   const ui_id = Plugin.id + '_UI'
   const localOrigin = /^127\.0\.0\.1:\d+$/.test(Plugin.Address) ? `http://${Plugin.Address}` : ''
-  const getConfiguredFrontendURL = () => (typeof Plugin.FrontendURL === 'string' ? Plugin.FrontendURL.trim() : '')
   const getFrontendTarget = () => {
-    const configured = getConfiguredFrontendURL()
-    const fallback = localOrigin ? localOrigin + '/subs' : 'https://sub-store.vercel.app/subs'
-    const target = new URL(configured || fallback)
-    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname)
-    if ((target.protocol !== 'https:' && !(target.protocol === 'http:' && loopback)) || target.username || target.password) {
-      throw new Error('前端地址仅支持可信的 HTTPS 页面或本机 HTTP 页面，且不能包含用户名或密码')
-    }
+    const target = new URL(localOrigin ? localOrigin + '/subs' : 'https://sub-store.vercel.app/subs')
     target.searchParams.set('api', `http://${Plugin.Address}`)
     return target
   }
 
-  const isTrustedFrontendOrigin = (origin) => {
-    if (!origin) return false
-    if (origin === localOrigin) return true
-    if (!getConfiguredFrontendURL()) return false
-    try {
-      return origin === getFrontendTarget().origin
-    } catch {
-      return false
-    }
-  }
-
-  // Minor plugin updates keep the installed configuration schema; add only the missing field.
-  const ensureFrontendOption = async () => {
+  // Minor updates retain the installed schema; hide the retired option without changing any saved addresses.
+  const syncPluginConfiguration = async () => {
     const store = Plugins.usePluginsStore?.()
     const entry = store?.getPluginById?.(Plugin.id)
     if (!entry || !Array.isArray(entry.configuration)) return
-    let changed = false
-    let hasFrontend = false
-    const configuration = entry.configuration.map((item) => {
-      let copy
-      if (item.key === 'Address') copy = BACKEND_OPTION_COPY
-      if (item.key === FRONTEND_OPTION.key) {
-        hasFrontend = true
-        copy = { title: FRONTEND_OPTION.title, description: FRONTEND_OPTION.description }
-      }
-      if (!copy || (item.title === copy.title && item.description === copy.description)) return item
-      changed = true
-      return { ...item, ...copy }
-    })
-    if (!hasFrontend) {
-      configuration.push({ ...FRONTEND_OPTION, options: [] })
-      changed = true
+    const configuration = entry.configuration
+      .filter(({ key }) => key !== 'FrontendURL')
+      .map((item) => {
+        if (item.key !== 'Address') return item
+        if (item.title === BACKEND_OPTION_COPY.title && item.description === BACKEND_OPTION_COPY.description) return item
+        return { ...item, ...BACKEND_OPTION_COPY }
+      })
+    if (configuration.length !== entry.configuration.length || configuration.some((item, i) => item !== entry.configuration[i])) {
+      await store.updatePluginState(Plugin.id, { ...entry, configuration })
     }
-    if (changed) await store.updatePluginState(Plugin.id, { ...entry, configuration })
   }
   let frontendVersion = BASE_FRONTEND_VERSION
   let updateInProgress = false
@@ -294,7 +258,7 @@ export default (Plugin) => {
    * 插件钩子 - 点击运行按钮时
    */
   const onRun = async () => {
-    await Plugins.ignoredError(ensureFrontendOption)
+    await Plugins.ignoredError(syncPluginConfiguration)
     if (!(await isSubStoreRunning())) {
       await startSubStoreService()
     }
@@ -306,7 +270,7 @@ export default (Plugin) => {
    * 插件钩子 - APP就绪时
    */
   const onReady = async () => {
-    await Plugins.ignoredError(ensureFrontendOption)
+    await Plugins.ignoredError(syncPluginConfiguration)
     if (Plugin.AutoStart && !(await isSubStoreRunning())) {
       await startSubStoreService()
       return 1
@@ -324,7 +288,7 @@ export default (Plugin) => {
    * 插件菜单项 - 启动服务
    */
   const Start = async () => {
-    await Plugins.ignoredError(ensureFrontendOption)
+    await Plugins.ignoredError(syncPluginConfiguration)
     if (await isSubStoreRunning()) {
       throw '当前服务已经在运行了'
     }
@@ -484,8 +448,8 @@ export default (Plugin) => {
         try {
           const reqBody = Plugins.base64Decode(req.body)
           const origin = Object.entries(req.headers ?? {}).find(([name]) => name.toLowerCase() === 'origin')?.[1]
-          // An explicitly configured frontend trusts only its own origin, without changing upstream defaults for any other request.
-          const corsArgument = isTrustedFrontendOrigin(origin) ? { cors: origin } : undefined
+          // Permit the bundled local UI on its exact origin; keep upstream defaults for every other origin.
+          const corsArgument = localOrigin && origin === localOrigin ? { cors: localOrigin } : undefined
           const response = await runSubStore({ ...req, url: `http://127.0.0.1${req.url}`, body: reqBody }, corsArgument)
           // 订阅联动处理开始
           setTimeout(async () => {
@@ -564,7 +528,7 @@ export default (Plugin) => {
     del_ui()
   }
 
-  const onConfigure = () => Plugins.ignoredError(ensureFrontendOption)
+  const onConfigure = () => Plugins.ignoredError(syncPluginConfiguration)
 
   return { onInstall, onUninstall, onRun, onReady, onConfigure, Start, Stop, Update, onDispose }
 }

@@ -1704,7 +1704,7 @@
   {
     "id": "plugin-sub-store-v3",
     "name": "Sub-Store 纯净版",
-    "version": "v2.0.4",
+    "version": "v2.0.5",
     "group": "Tools",
     "description": "高级订阅管理工具。无Node.js、无MITM，优雅。（Advanced Subscription Manager for QX, Loon, Surge, Stash and Shadowrocket!）",
     "author": "",
@@ -1712,7 +1712,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/007ayong/Plugin-Hub/sub-store-local-frontend/plugins/Generic/plugin-sub-store-v3.js",
     "path": "data/plugins/plugin-sub-store-v3.js",
-    "hash": "bf668687aae2747c53efb91ec9c1a9a36fbfa38ca5a892d94bae2ffc83e4fb7e",
+    "hash": "1e8de3cce4f5fca98395fb4ca92bf9ac5eeda7211a38f182078cf231be5c9370",
     "triggers": ["on::manual", "on::ready"],
     "hasUI": false,
     "menus": {
@@ -1736,15 +1736,6 @@
         "key": "Address",
         "component": "Input",
         "value": "127.0.0.1:3002",
-        "options": []
-      },
-      {
-        "id": "ID_sub_store_frontend_url",
-        "title": "前端页面地址",
-        "description": "留空用默认前端（后端仅本机监听时，使用本机前端）。填写自定义地址后，该页面可以读写订阅和设置。请只填写你信任的 HTTPS 或本机 HTTP 地址。",
-        "key": "FrontendURL",
-        "component": "Input",
-        "value": "",
         "options": []
       },
       {
