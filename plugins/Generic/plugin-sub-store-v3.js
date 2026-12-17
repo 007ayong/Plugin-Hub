@@ -11,7 +11,7 @@ const VERSION_RE = /^\d+\.\d+\.\d+$/
 const FRONTEND_OPTION = {
   id: 'ID_sub_store_frontend_url',
   title: '前端地址',
-  description: '留空使用默认前端；可填可信的 HTTPS 页面或本机 HTTP 页面。不会更改后端监听或跨域权限。',
+  description: '留空使用默认前端。填写后将允许该页面的来源读取和修改订阅及设置；只填你信任的 HTTPS 或本机 HTTP 地址。',
   key: 'FrontendURL',
   component: 'Input',
   value: '',
@@ -22,8 +22,9 @@ const FRONTEND_OPTION = {
 export default (Plugin) => {
   const ui_id = Plugin.id + '_UI'
   const localOrigin = /^127\.0\.0\.1:\d+$/.test(Plugin.Address) ? `http://${Plugin.Address}` : ''
+  const getConfiguredFrontendURL = () => (typeof Plugin.FrontendURL === 'string' ? Plugin.FrontendURL.trim() : '')
   const getFrontendTarget = () => {
-    const configured = typeof Plugin.FrontendURL === 'string' ? Plugin.FrontendURL.trim() : ''
+    const configured = getConfiguredFrontendURL()
     const fallback = localOrigin ? localOrigin + '/subs' : 'https://sub-store.vercel.app/subs'
     const target = new URL(configured || fallback)
     const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname)
@@ -34,13 +35,28 @@ export default (Plugin) => {
     return target
   }
 
+  const isTrustedFrontendOrigin = (origin) => {
+    if (!origin) return false
+    if (origin === localOrigin) return true
+    if (!getConfiguredFrontendURL()) return false
+    try {
+      return origin === getFrontendTarget().origin
+    } catch {
+      return false
+    }
+  }
+
   // Minor plugin updates keep the installed configuration schema; add only the missing field.
   const ensureFrontendOption = async () => {
     const store = Plugins.usePluginsStore?.()
     const entry = store?.getPluginById?.(Plugin.id)
-    if (!entry || !Array.isArray(entry.configuration) || entry.configuration.some(({ key }) => key === FRONTEND_OPTION.key)) return
-    const next = { ...entry, configuration: [...entry.configuration, { ...FRONTEND_OPTION, options: [] }] }
-    await store.updatePluginState(Plugin.id, next)
+    if (!entry || !Array.isArray(entry.configuration)) return
+    const field = entry.configuration.find(({ key }) => key === FRONTEND_OPTION.key)
+    if (field?.description === FRONTEND_OPTION.description) return
+    const configuration = field
+      ? entry.configuration.map((item) => (item === field ? { ...item, description: FRONTEND_OPTION.description } : item))
+      : [...entry.configuration, { ...FRONTEND_OPTION, options: [] }]
+    await store.updatePluginState(Plugin.id, { ...entry, configuration })
   }
   let frontendVersion = BASE_FRONTEND_VERSION
   let updateInProgress = false
@@ -434,7 +450,8 @@ export default (Plugin) => {
     }
 
     await Plugins.StartServer(Plugin.Address, Plugin.id, async (req, res) => {
-      if (req.method === 'OPTIONS') {
+      const isBackendRoute = /^\/(?:api|download)(?:[/?]|$)/.test(req.url)
+      if (req.method === 'OPTIONS' && !isBackendRoute) {
         return res.end(
           204,
           {
@@ -446,12 +463,12 @@ export default (Plugin) => {
           ''
         )
       }
-      if (/^\/api|^\/download/.test(req.url)) {
+      if (isBackendRoute) {
         try {
           const reqBody = Plugins.base64Decode(req.body)
           const origin = Object.entries(req.headers ?? {}).find(([name]) => name.toLowerCase() === 'origin')?.[1]
-          // Sub-Store checks Origin even on same-origin writes. Only extend its policy for this exact local UI.
-          const corsArgument = localOrigin && origin === localOrigin ? { cors: localOrigin } : undefined
+          // An explicitly configured frontend trusts only its own origin, without changing upstream defaults for any other request.
+          const corsArgument = isTrustedFrontendOrigin(origin) ? { cors: origin } : undefined
           const response = await runSubStore({ ...req, url: `http://127.0.0.1${req.url}`, body: reqBody }, corsArgument)
           // 订阅联动处理开始
           setTimeout(async () => {
